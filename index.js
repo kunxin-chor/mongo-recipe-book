@@ -5,7 +5,6 @@ const { connect } = require('./db')
 const { ObjectId } = require('mongodb');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const { generateSearchParameters } = require('./ai');
 
 function generateAccessToken(id) {
     // first parameter of jwt.sign: the payload/claims
@@ -28,7 +27,7 @@ app.use(cors()); // enable CORS if it is a public API
 
 async function main() {
 
-    const db = await connect(process.env.MONGO_URI, "rocket02_recipe_book");
+    const db = await connect(process.env.MONGO_URI, process.env.DB_NAME);
 
     app.get('/health', function (req, res) {
         res.send("Still alive");
@@ -77,70 +76,56 @@ async function main() {
         }
 
         if (ingredients) {
-            //    let regexArray = [];
-            //    for (let eachIngredient of ingredients.split(',')) {
-            //     regexArray.push( new RegExp(eachIngredient, 'i'))
-            //    }
-            //    critera['ingredients.name'] = {
-            //       $all: regexArray
-
             critera['ingredients.name'] = ingredients.split(',').map(function (eachIngredient) {
                 return new RegExp(eachIngredient, "i")
             })
         }
 
-        const recipes = await db.collection("recipes").find(critera).toArray();
+        const recipes = await db.collection("recipes")
+                                .find(critera)
+                                .project({
+                                    name: 1,
+                                    cuisine: 1,
+                                    tags: 1
+                                })
+                                .toArray();
         res.json({
             "recipes": recipes
         })
     })
 
-    app.get('/ai/recipes', async function (req, res) {
-        try {
-            const query = req.query.query;
-            const allCuisines = await db.collection('cuisines').distinct('name');
-            const allTags = await db.collection('tags').distinct('name');
-            const allIngredients = await db.collection('recipes').distinct('ingredients.name');
+    app.get('/cuisines', async function(req,res){
+        const cuisines = await db.collection('cuisines').find().toArray();
+        return res.json({
+            cuisines
+        });
+    })
 
-            const searchParams = await generateSearchParameters(query, allTags, allCuisines, allIngredients);
+    app.get('/tags', async function(req,res){
+        const tags = await db.collection('tags').find().toArray();
+        return res.json({
+            tags
+        })
+    })
 
-            // we will use the searchParameters to perform a search
-            const criteria = {};
-
-            if (searchParams.cuisines && searchParams.cuisines.length > 0) {
-                criteria["cuisine.name"] = {
-                    $in: searchParams.cuisines
-                }
-            }
-
-            if (searchParams.ingredients && searchParams.ingredients.length > 0) {
-                criteria["ingredients.name"] = {
-                    $all: searchParams.ingredients
-                }
-            }
-
-            if (searchParams.tags && searchParams.tags.length > 0) {
-                criteria['tags.name'] = {
-                    $in: searchParams.tags
-                }
-            }
-
-            const recipes = await db.collection('recipes')
-                    .find(criteria)
-                    .toArray();
-
-            res.json({
-                recipes
-            })
-
-        } catch (err) {
-            console.error(err);
-            res.status(500).json({
-                'error': 'Unable to search with AI'
+    app.get('/recipes/:id', async function(req,res){
+        if (!req.params.id) {
+            return res.status(400).json({
+                error: "No recipe id specified"
             })
         }
 
+        const recipe = await db.collection('recipes').findOne({
+            _id: new ObjectId(req.params.id)
+        })
 
+        if (recipe) {
+            res.json(recipe)
+        } else {
+            res.status(404).json({
+                error:"No recipe found with id:"+req.params.id
+            })
+        }
     })
 
     // req.body should contain: name, cuisine, prepTime, cookTime, servings, ingredients, instructions, tags
@@ -224,7 +209,7 @@ async function main() {
 
     })
 
-    app.delete('/recipes/:id', async function (req, res) {
+    app.delete('/recipes/:id', [verifyToken], async function (req, res) {
         try {
             const recipeId = req.params.id;
             const result = await db.collection('recipes').deleteOne({
@@ -249,7 +234,7 @@ async function main() {
         }
     })
 
-    app.put('/recipes/:id', async function (req, res) {
+    app.put('/recipes/:id', [verifyToken], async function (req, res) {
 
         try {
             const { name, cuisine, ingredients, instructions, tags, cookTime, prepTime, servings } = req.body
@@ -346,7 +331,7 @@ async function main() {
      * req.body.email: email address of the user
      * req.body.password: password of the user
      */
-    app.post('/users', async function (req, res) {
+    app.post('/users', [verifyToken],async function (req, res) {
         const password = await bcrypt.hash(req.body.password, 12);
         const email = req.body.email;
         // TODO: reject if the email is already in use
@@ -430,12 +415,6 @@ async function main() {
         res.json({
             "message": "private profile is accessed",
             user
-        })
-    })
-
-    app.post('/checkout', [verifyToken], async function (req, res) {
-        res.json({
-            'message': 'Mock shopping cart checkout'
         })
     })
 

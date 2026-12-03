@@ -25,7 +25,15 @@ async function connect(uri, dbname) {
     return client.db(dbname);
 }
 
+async function disconnect() {
+    if (client) {
+        await client.close();
+        client = null;
+    }
+}
+
 module.exports = {
-    connect
+    connect,
+    disconnect
 
 }
